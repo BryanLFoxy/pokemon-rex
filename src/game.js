@@ -205,7 +205,7 @@ export function game() {
 export const SAVE_VERSION = 8;
 // The rules' version: bump it with any change to what the rules compute, so an app whose copy of
 // this file is older or newer than the server's can say so (the server sends it with the state).
-export const RULES_VERSION = 9;
+export const RULES_VERSION = 10;
 
 // A recorded form may have zero wild captures (a starter, gift, evolution, or old entry without a
 // field log). Old saves only kept the first registration per species; repeated catches are unknowable.
@@ -213,14 +213,18 @@ export function withCaptureForms(g, caught = []) {
   if (g.captures) return g;
   const captures = { classic: {}, shiny: {} };
   const shiny = new Set(g.shiny ?? []);
+  const shinyAppearance = [];
   const dex = { ...g.dex };
   for (const id of caught) {
     const isShiny = shiny.has(id);
     const entry = dex[id];
     captures[isShiny ? "shiny" : "classic"][id] = entry?.how === "wild" ? 1 : 0;
-    if (entry && isShiny) dex[id] = { ...entry, shiny: true };
+    if (isShiny) {
+      shinyAppearance.push(id);
+      if (entry) dex[id] = { ...entry, shiny: true };
+    }
   }
-  return { ...g, captures, dex, recent: (g.recent ?? []).map(r => shiny.has(r.id) ? { ...r, shiny: true } : r) };
+  return { ...g, captures, shinyAppearance, dex, recent: (g.recent ?? []).map(r => shiny.has(r.id) ? { ...r, shiny: true } : r) };
 }
 const MIGRATIONS = {
   1: (g) => ({ ...g, stats: g.stats ?? blankStats() }),
@@ -462,7 +466,11 @@ function addCaught(g, id, how, project = null, shiny = false) {
     g.recent = [entry, ...g.recent].slice(0, RECENT);
     if (!g.dex[id]) g.dex = { ...g.dex, [id]: shiny ? { at, project, how, shiny } : { at, project, how } };
   }
-  if (shiny) g.shiny = addOnce(g.shiny, id); // Kept for older clients that read the shiny collection.
+  if (shiny) {
+    g.shiny = addOnce(g.shiny, id); // Kept for older clients that read the shiny collection.
+    // With no classic form, shiny is the only appearance. Registering classic later leaves it selected.
+    if (!Object.hasOwn(g.captures.classic, id)) g.shinyAppearance = addOnce(g.shinyAppearance, id);
+  }
   if (!owned) setShared(CAUGHT, [...caught, id].sort((a, b) => a - b));
   return count === undefined || !owned;
 }
@@ -893,7 +901,8 @@ export function setPartyAppearance(id, shiny) {
   if (typeof shiny !== "boolean") throw new Error("shiny is true or false");
   const g = game();
   if (!g.party.includes(id) || !(shared(CAUGHT) ?? []).includes(id)) throw new Error(`${nameOf(id)} isn't in your party`);
-  if (!Object.hasOwn(g.captures.shiny, id)) throw new Error(`Catch a shiny ${nameOf(id)} first`);
+  const form = shiny ? "shiny" : "classic";
+  if (!Object.hasOwn(g.captures[form], id)) throw new Error(`Catch a ${form} ${nameOf(id)} first`);
   const current = g.shinyAppearance.includes(id);
   if (current !== shiny) {
     g.shinyAppearance = shiny ? [...g.shinyAppearance, id] : g.shinyAppearance.filter(x => x !== id);
